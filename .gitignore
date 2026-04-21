@@ -1,0 +1,4 @@
+.env
+tmp/
+scratch/
+.DS_Store
