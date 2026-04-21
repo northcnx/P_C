@@ -122,15 +122,13 @@ try {
 
                 if (in_array($ext, $image_exts)) {
                     // --- Image upload ---
-                    $has_gd = function_exists('imagecreatetruecolor');
-                    $new_filename = 'ev_' . $user_item_id . '_' . time() . '_' . $i . ($has_gd ? '.webp' : '.' . $ext);
+                    $new_filename = 'ev_' . $user_item_id . '_' . time() . '_' . $i . '.webp';
                     $upload_path  = $img_dir . $new_filename;
 
                     if (move_uploaded_file($tmp_name, $upload_path)) {
-                        $processed = $has_gd ? processEvidenceImage($upload_path, $upload_path, $ext) : true;
-                        if ($processed) {
+                        if (processEvidenceImage($upload_path, $upload_path, $ext)) {
                             $stmt = $pdo->prepare("INSERT INTO user_item_evidence (user_item_id, file_path, file_type) VALUES (?, ?, ?)");
-                            $stmt->execute([$user_item_id, $new_filename, $has_gd ? 'image/webp' : 'image/' . $ext]);
+                            $stmt->execute([$user_item_id, $new_filename, 'image/webp']);
                             $uploaded[] = ['id' => $pdo->lastInsertId(), 'path' => $new_filename, 'type' => 'image'];
                         }
                     }
@@ -165,8 +163,13 @@ try {
             $evidence = $stmt->fetch();
 
             if ($evidence) {
-                $fp = __DIR__ . '/../../assets/images/evidence/' . $evidence['file_path'];
-                if (file_exists($fp)) unlink($fp);
+                $base_dir = realpath(__DIR__ . '/../../assets/images/evidence');
+                if ($base_dir) {
+                    $fp = $base_dir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $evidence['file_path']);
+                    if (file_exists($fp)) {
+                        @unlink($fp);
+                    }
+                }
                 $pdo->prepare("DELETE FROM user_item_evidence WHERE id = ?")->execute([$evidence_id]);
                 echo json_encode(['success' => true]);
             } else {
@@ -187,9 +190,14 @@ try {
             if ($user_item_da) {
                 $stmt = $pdo->prepare("SELECT file_path FROM user_item_evidence WHERE user_item_id = ?");
                 $stmt->execute([$user_item_da['id']]);
+                $base_dir = realpath(__DIR__ . '/../../assets/images/evidence');
                 foreach ($stmt->fetchAll() as $f) {
-                    $fp = __DIR__ . '/../../assets/images/evidence/' . $f['file_path'];
-                    if (file_exists($fp)) unlink($fp);
+                    if ($base_dir) {
+                        $fp = $base_dir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $f['file_path']);
+                        if (file_exists($fp)) {
+                            @unlink($fp);
+                        }
+                    }
                 }
                 $pdo->prepare("DELETE FROM user_item_evidence WHERE user_item_id = ?")->execute([$user_item_da['id']]);
             }

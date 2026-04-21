@@ -14,45 +14,7 @@ $stmt = $pdo->prepare("SELECT * FROM users WHERE id = :id");
 $stmt->execute([':id' => $user_id]);
 $user = $stmt->fetch();
 
-// ฟังก์ชันลดขนาดภาพเพื่อแก้ปัญหาภาพใหญ่/โหลดช้า และแปลงเป็น WebP (ใช้ GD Library)
-function resizeProfileImage($sourcePath, $targetPath, $inputExt) {
-    if (!file_exists($sourcePath)) return false;
-    list($origWidth, $origHeight) = @getimagesize($sourcePath);
-    if (!$origWidth || !$origHeight) return false;
-    
-    $maxWidth = 400; $maxHeight = 400;
-    $ratio = min($maxWidth / $origWidth, $maxHeight / $origHeight);
-    
-    // กำหนดขนาดใหม่
-    $newWidth = ($ratio >= 1) ? $origWidth : (int)($origWidth * $ratio);
-    $newHeight = ($ratio >= 1) ? $origHeight : (int)($origHeight * $ratio);
-    
-    $imageP = imagecreatetruecolor($newWidth, $newHeight);
-    
-    // จัดการพื้นหลังโปร่งใสสำหรับ PNG/WebP
-    imagealphablending($imageP, false);
-    imagesavealpha($imageP, true);
-    $transparent = imagecolorallocatealpha($imageP, 255, 255, 255, 127);
-    imagefilledrectangle($imageP, 0, 0, $newWidth, $newHeight, $transparent);
-
-    switch ($inputExt) {
-        case 'jpeg': case 'jpg': $image = @imagecreatefromjpeg($sourcePath); break;
-        case 'png': $image = @imagecreatefrompng($sourcePath); break;
-        case 'gif': $image = @imagecreatefromgif($sourcePath); break;
-        case 'webp': $image = @imagecreatefromwebp($sourcePath); break;
-        default: return false;
-    }
-    if (!$image) return false;
-    
-    imagecopyresampled($imageP, $image, 0, 0, 0, 0, $newWidth, $newHeight, $origWidth, $origHeight);
-    
-    // บันทึกเป็น WebP เสมอเพื่อประสิทธิภาพสูงสุด
-    $success = imagewebp($imageP, $targetPath, 82); 
-    
-    imagedestroy($imageP);
-    imagedestroy($image);
-    return $success;
-}
+// PHP resize function removed. Using Client-Side JS Canvas conversion to prevent GD library crashes.
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Collect variables
@@ -73,20 +35,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (in_array($ext, $allowed)) {
             $new_filename = 'user_' . $user_id . '_' . time() . '.webp'; // เปลี่ยนเป็น WebP ทันที
             $upload_dir = __DIR__ . '/../assets/images/profiles/';
-            if (!is_dir($upload_dir)) {
-                mkdir($upload_dir, 0777, true);
-            }
+            if (!is_dir($upload_dir)) mkdir($upload_dir, 0777, true);
+            
             $upload_path = $upload_dir . $new_filename;
 
             if (move_uploaded_file($file['tmp_name'], $upload_path)) {
-                // ย่อขนาดรูปภาพและแปลงเป็น WebP
-                if (resizeProfileImage($upload_path, $upload_path, $ext)) {
-                    $filename = $new_filename;
-                    $_SESSION['profile_image'] = $filename; // Update session
-                } else {
-                    $msg = 'เกิดข้อผิดพลาดในการประมวลผลรูปภาพ';
-                    $msg_type = 'alert-danger';
+                // Delete the old profile image
+                if (!empty($user['profile_image']) && $user['profile_image'] !== $new_filename) {
+                    $base_dir = realpath(__DIR__ . '/../assets/images/profiles');
+                    if ($base_dir) {
+                        $old_path = $base_dir . DIRECTORY_SEPARATOR . $user['profile_image'];
+                        if (file_exists($old_path)) {
+                            @unlink($old_path);
+                        }
+                    }
                 }
+                $filename = $new_filename;
+                $_SESSION['profile_image'] = $filename; // Update session
             } else {
                 $msg = 'เกิดข้อผิดพลาดในการบันทึกรูปภาพ';
                 $msg_type = 'alert-danger';
@@ -286,31 +251,74 @@ $page_title = "แก้ไขโปรไฟล์ส่วนตัว";
 
             </form>
         </div>
-    </main>
+        <script>
+        (function() {
+            // Picture Preview Logic
+            const profileInput = document.getElementById('profileInput');
+            const fileName = document.getElementById('fileName');
+            const previewImg = document.getElementById('previewImg');
+            const previewSvg = document.getElementById('previewSvg');
 
-    <script>
-        // Picture Preview Logic
-        const profileInput = document.getElementById('profileInput');
-        const fileName = document.getElementById('fileName');
-        const previewImg = document.getElementById('previewImg');
-        const previewSvg = document.getElementById('previewSvg');
+            if (!profileInput) return;
 
-        profileInput.addEventListener('change', function (e) {
-            const file = e.target.files[0];
-            if (file) {
-                fileName.textContent = file.name;
-                const reader = new FileReader();
-                reader.onload = function (e) {
-                    previewImg.src = e.target.result;
-                    previewImg.style.display = 'inline-block';
-                    if (previewSvg) previewSvg.style.display = 'none';
+            profileInput.addEventListener('change', function (e) {
+                const file = e.target.files[0];
+                if (file) {
+                    fileName.textContent = "กำลังประมวลผลเป็น WebP...";
+                    
+                    const reader = new FileReader();
+                    reader.onload = function (event) {
+                        const img = new Image();
+                        img.onload = function() {
+                            const canvas = document.createElement('canvas');
+                            let width = img.width;
+                            let height = img.height;
+                            
+                            // Resize max 400x400
+                            const MAX_SIZE = 400;
+                            if (width > height && width > MAX_SIZE) {
+                                height *= MAX_SIZE / width;
+                                width = MAX_SIZE;
+                            } else if (height > MAX_SIZE) {
+                                width *= MAX_SIZE / height;
+                                height = MAX_SIZE;
+                            }
+                            
+                            canvas.width = width;
+                            canvas.height = height;
+                            const ctx = canvas.getContext('2d');
+                            ctx.drawImage(img, 0, 0, width, height);
+                            
+                            // Preview
+                            previewImg.src = canvas.toDataURL('image/webp', 0.85);
+                            previewImg.style.display = 'inline-block';
+                            if (previewSvg) previewSvg.style.display = 'none';
+
+                            // Convert and replace file input
+                            canvas.toBlob(function(blob) {
+                                const newFileName = file.name.replace(/\.[^/.]+$/, "") + ".webp";
+                                const webpFile = new File([blob], newFileName, {
+                                    type: 'image/webp',
+                                    lastModified: new Date().getTime()
+                                });
+                                
+                                const dataTransfer = new DataTransfer();
+                                dataTransfer.items.add(webpFile);
+                                profileInput.files = dataTransfer.files;
+                                
+                                fileName.textContent = newFileName;
+                            }, 'image/webp', 0.85);
+                        };
+                        img.src = event.target.result;
+                    }
+                    reader.readAsDataURL(file);
+                } else {
+                    fileName.textContent = 'ยังไม่ได้เลือกไฟล์';
                 }
-                reader.readAsDataURL(file);
-            } else {
-                fileName.textContent = 'ยังไม่ได้เลือกไฟล์';
-            }
-        });
+            });
+        })();
     </script>
+    </main>
 </body>
 
 </html>
